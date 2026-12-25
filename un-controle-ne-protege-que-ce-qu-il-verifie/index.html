@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Un contrôle ne protège que ce qu’il vérifie | chrisSec</title>
+<meta name="description" content="Notes d’apprentissage : comprendre la SSRF, une authentification oubliée sur un WebSocket (CVE-2026-39987) et l’outil websocat.">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="chrisSec">
+<meta property="og:title" content="Un contrôle ne protège que ce qu’il vérifie">
+<meta property="og:description" content="Notes d’apprentissage : comprendre la SSRF, une authentification oubliée sur un WebSocket (CVE-2026-39987) et l’outil websocat.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23FFC300'/%3E%3Cpath d='M9 16.5l5 5 9.5-10.5' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>try{if(localStorage.getItem('theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --jaune:#FFC300;
+  --fond:#000;--titre:#fff;--texte:#EDEDED;--doux:#A3A3A3;--trait:#262626;--accent:#FFC300;
+  --surligne:rgba(255,195,0,.17);--puce:#1A1A1A;
+  --code-fond:#0C0C0C;--code-tete:#131313;--code-texte:#EDEDED;--code-num:#5E5E5E;
+  --c-mot:#FFC300;--c-chaine:#A8D5B5;--c-note:#8C8C8C;--c-type:#E9D9A6;--c-nombre:#F2B880;
+  --mal:#FF9A8F;--mal-fond:rgba(255,120,105,.11);--bien:#A8D5B5;--bien-fond:rgba(130,210,155,.10);
+  --sans:"Geist",system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace;
+}
+[data-theme="light"]{
+  --fond:#fff;--titre:#0A0A0A;--texte:#262626;--doux:#666;--trait:#E5E5E5;--accent:#0A0A0A;
+  --surligne:rgba(255,195,0,.30);--puce:#F3F3F3;
+  --code-fond:#FAFAFA;--code-tete:#F3F3F3;--code-texte:#1F1F1F;--code-num:#A0A0A0;
+  --c-mot:#8A5F00;--c-chaine:#1E6B43;--c-note:#6B6B6B;--c-type:#5B4A12;--c-nombre:#9A4A10;
+  --mal:#B3261E;--mal-fond:rgba(179,38,30,.07);--bien:#1E6B43;--bien-fond:rgba(30,107,67,.08);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--fond);color:var(--texte);font:400 1.0625rem/1.75 var(--sans);-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+::selection{background:var(--jaune);color:#000}
+
+/* En-tête du site */
+.haut{border-bottom:1px solid var(--trait)}
+.haut>div{max-width:1200px;margin:0 auto;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.auteur{display:flex;align-items:center;gap:14px}
+.auteur img{width:52px;height:52px;border-radius:50%;object-fit:cover;display:block;box-shadow:0 0 0 2px var(--fond),0 0 0 4px var(--jaune)}
+.nom{display:flex;align-items:center;gap:6px;font-weight:600;font-size:1.125rem;line-height:1.3;letter-spacing:-.015em;color:var(--titre)}
+.nom svg{width:19px;height:19px;flex:none}
+.nom a{color:inherit;text-decoration:none}.nom a:hover{text-decoration:underline;text-decoration-color:var(--jaune);text-underline-offset:4px}
+.role{color:var(--doux);font-size:.875rem;line-height:1.4}
+.theme{width:40px;height:40px;display:grid;place-items:center;color:var(--doux);background:none;border:1px solid var(--trait);border-radius:10px;cursor:pointer;flex:none}
+.theme:hover{color:var(--titre);border-color:var(--doux)}
+.theme svg{width:18px;height:18px}
+.actions{display:flex;align-items:center;gap:14px;flex:none}
+.reseaux{display:flex;gap:2px}
+.reseaux a{width:38px;height:38px;display:grid;place-items:center;color:var(--doux);border-radius:9px}
+.reseaux a:hover{color:var(--accent);background:var(--puce)}
+.reseaux svg{width:17px;height:17px}
+[data-theme="dark"] .lune,[data-theme="light"] .soleil{display:none}
+
+/* Article */
+.page{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,700px) minmax(0,1fr);max-width:1200px;margin:0 auto;padding:0 24px}
+.page>*{grid-column:2}
+.ouverture{padding:72px 0 40px;border-bottom:1px solid var(--trait);margin-bottom:48px}
+h1{font-weight:600;font-size:clamp(2.1rem,5vw,3.1rem);line-height:1.12;letter-spacing:-.038em;color:var(--titre);margin:0 0 20px;text-wrap:balance}
+.intro{font-size:1.1875rem;line-height:1.65;color:var(--doux);margin:0 0 24px}
+.date{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:.9rem;color:var(--doux);margin:0;line-height:1.5}
+.plan{grid-column:3;grid-row:2;position:sticky;top:40px;align-self:start;margin-left:44px;font-size:.875rem;line-height:1.45}
+.plan p{font-weight:600;color:var(--titre);margin:0 0 8px}
+.plan a{display:block;color:var(--doux);text-decoration:none;padding:5px 0}
+.plan a:hover{color:var(--titre)}
+.plan a[aria-current]{color:var(--accent);font-weight:500}
+main{grid-row:2;padding-bottom:96px}
+section+section{margin-top:64px}
+section{scroll-margin-top:32px}
+h2{font-weight:600;font-size:clamp(1.5rem,3vw,1.8rem);line-height:1.25;letter-spacing:-.025em;color:var(--titre);margin:0 0 16px;text-wrap:balance}
+h3{font-weight:600;font-size:1.15rem;line-height:1.4;letter-spacing:-.012em;color:var(--titre);margin:36px 0 10px}
+p{margin:0 0 20px;text-wrap:pretty}
+strong{font-weight:600;color:var(--titre)}
+main a{color:inherit;text-decoration:underline;text-decoration-color:var(--jaune);text-decoration-thickness:1.5px;text-underline-offset:4px}
+main a:hover{text-decoration-thickness:3px}
+td a{white-space:nowrap}
+mark{background:var(--surligne);color:inherit;padding:.1em .22em;border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+p code,li code{font-family:var(--mono);font-size:.875em;background:var(--puce);border-radius:5px;padding:.15em .4em}
+
+/* Code */
+.code{margin:28px 0;border:1px solid var(--trait);border-radius:10px;overflow:hidden;background:var(--code-fond);color:var(--code-texte)}
+.code header{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 6px 0 16px;background:var(--code-tete);border-bottom:1px solid var(--trait);font-size:.8125rem;line-height:1.4}
+.fichier{font-family:var(--mono);color:var(--code-texte)}
+.etat{font-weight:500}.etat.mal{color:var(--mal)}.etat.bien{color:var(--bien)}
+.langue{margin-left:auto;color:var(--doux)}
+.copier{display:flex;align-items:center;gap:6px;font:500 .8125rem/1 var(--sans);color:var(--doux);background:none;border:0;border-radius:7px;padding:9px 10px;cursor:pointer}
+.copier:hover{color:var(--titre);background:var(--puce)}
+.copier svg{width:15px;height:15px}
+.code pre{margin:0;padding:14px 0;overflow-x:auto;font:400 .84375rem/1.75 var(--mono);tab-size:4}
+.code pre code{font:inherit;display:block;width:max-content;min-width:100%;counter-reset:ligne}
+.l{display:block;min-height:1.75em;padding:0 20px 0 16px}
+.num .l::before{counter-increment:ligne;content:counter(ligne);display:inline-block;width:1.4em;margin-right:1.4em;text-align:right;color:var(--code-num)}
+.l.cmd::before{content:"$ ";color:var(--code-num)}
+.l.out{color:var(--c-note)}
+.l.mal{background:var(--mal-fond)}.l.bien{background:var(--bien-fond)}
+.k{color:var(--c-mot)}.s{color:var(--c-chaine)}.c{color:var(--c-note)}.n{color:var(--c-nombre)}.t{color:var(--c-type)}
+
+/* Étapes, tableaux, listes */
+.etapes{list-style:none;counter-reset:e;margin:24px 0 28px;padding:0}
+.etapes li{counter-increment:e;position:relative;padding:0 0 20px 46px}
+.etapes li:last-child{padding-bottom:0}
+.etapes li::before{content:counter(e);position:absolute;left:0;top:.05em;width:28px;height:28px;border:1.5px solid var(--jaune);border-radius:50%;color:var(--accent);font-weight:600;font-size:.875rem;display:grid;place-items:center;line-height:1}
+.etapes strong{display:block}
+.etapes li>span{color:var(--doux)}
+.table{overflow-x:auto;margin:24px 0 28px}
+table{border-collapse:collapse;width:100%;min-width:520px;font-size:.9375rem;line-height:1.55}
+th{text-align:left;font-weight:600;color:var(--titre);padding:10px 16px 10px 0;border-bottom:2px solid var(--jaune)}
+td{padding:14px 16px 14px 0;border-bottom:1px solid var(--trait);vertical-align:top}
+.bilan ul{margin:0;padding:0 0 0 1.2em}
+.bilan li{margin-bottom:8px;padding-left:.3em}
+.bilan li::marker{color:var(--jaune)}
+.fin{border-top:1px solid var(--trait);padding-top:32px;margin-top:64px;color:var(--doux)}
+.fin h2{font-size:1.15rem;letter-spacing:-.012em;margin-bottom:6px}.fin p{margin:0}
+
+@media(max-width:1179px){.plan{display:none}main{grid-row:auto}}
+@media(max-width:620px){
+  .page{padding:0 18px}.haut>div{padding:14px 18px}
+  .ouverture{padding:44px 0 30px;margin-bottom:36px}
+  .intro{font-size:1.09rem}
+  .reseaux{display:none}
+  section+section,.fin{margin-top:52px}
+  .code header{padding-left:14px}.langue{display:none}.copier{margin-left:auto}
+  .code pre{font-size:.8rem}.l{padding:0 14px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{.theme,.copier,.plan{display:none}}
+
+/* Légendes */
+figcaption{color:var(--doux);font-size:.875rem;line-height:1.6;margin-top:12px}
+
+/* À retenir */
+.retenir{grid-column:1;grid-row:2;position:sticky;top:40px;align-self:start;margin-right:44px;font-size:.875rem;line-height:1.5}
+.retenir p{font-weight:600;color:var(--titre);margin:0 0 8px}
+.retenir ul{list-style:none;margin:0;padding:0;color:var(--doux)}
+.retenir li{padding:10px 0;border-top:1px solid var(--trait)}
+
+/* Schémas */
+.schema{margin:32px 0;border:1px solid var(--trait);border-radius:14px;padding:22px 24px 20px;background:var(--code-fond)}
+.voie+.voie{margin-top:22px;padding-top:20px;border-top:1px solid var(--trait)}
+.voie>p{margin:0 0 12px;font-size:.875rem;font-weight:600;line-height:1.4}
+.voie.mal>p{color:var(--mal)}.voie.bien>p{color:var(--bien)}
+.suite{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:34px}
+.suite li{position:relative;border:1px solid var(--trait);border-radius:10px;background:var(--fond);padding:12px 14px;font-size:.875rem;line-height:1.45;color:var(--doux)}
+.suite b{display:block;font-weight:600;color:var(--titre)}
+.suite li+li::before{content:"";position:absolute;left:-24px;top:50%;width:9px;height:9px;margin-top:-5px;border-top:2px solid var(--doux);border-right:2px solid var(--doux);transform:rotate(45deg)}
+.suite li.plus::before{content:"+";border:0;transform:none;width:auto;height:auto;margin-top:-.75em;left:-23px;font-weight:600;font-size:1.05rem}
+.suite li.mal{border-color:var(--mal);background:var(--mal-fond)}
+.suite li.bien{border-color:var(--bien);background:var(--bien-fond)}
+
+/* Fin d'article */
+.refs ul{list-style:none;margin:0;padding:0}
+.refs li{border-top:1px solid var(--trait);padding:12px 0;line-height:1.5}
+.refs li span{display:block;color:var(--doux);font-size:.9rem}
+.signature{display:flex;align-items:center;gap:22px;border:1px solid var(--trait);border-radius:14px;background:var(--code-fond);padding:24px;margin-top:48px}
+.signature img{width:88px;height:88px;border-radius:50%;object-fit:cover;flex:none;display:block}
+.liens{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+main .liens a{display:flex;align-items:center;gap:8px;color:var(--titre);text-decoration:none;font-size:.875rem;font-weight:500;line-height:1;border:1px solid var(--trait);border-radius:9px;padding:10px 13px}
+main .liens a:hover{border-color:var(--jaune)}
+.liens svg{width:15px;height:15px;flex:none}
+.signature p{margin:4px 0 0;color:var(--doux);font-size:.95rem;line-height:1.6}
+
+@media(max-width:1179px){
+  .retenir{grid-column:2;grid-row:auto;position:static;margin:0 0 48px;font-size:.95rem}
+}
+@media(max-width:620px){
+  .schema{padding:18px}
+  .suite{grid-template-columns:1fr;gap:28px}
+  .suite li+li::before{left:50%;top:-20px;margin:0 0 0 -5px;transform:rotate(135deg)}
+  .suite li.plus::before{left:50%;top:-26px;margin:0 0 0 -.3em}
+  .signature{flex-direction:column;align-items:flex-start;padding:20px;gap:16px}.signature img{width:64px;height:64px}
+}
+</style>
+</head>
+<body>
+
+<header class="haut"><div>
+  <div class="auteur">
+    <img src="../la-configuration-fait-le-reste/chrissec.jpg" width="52" height="52" alt="Portrait de chrisSec, de profil, avec un bonnet clair et des lunettes">
+    <div>
+      <div class="nom"><a href="../">chrisSec</a> <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#FFC300"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="4.9" r="3.7"/><circle cx="17.02" cy="6.98" r="3.7"/><circle cx="19.1" cy="12" r="3.7"/><circle cx="17.02" cy="17.02" r="3.7"/><circle cx="12" cy="19.1" r="3.7"/><circle cx="6.98" cy="17.02" r="3.7"/><circle cx="4.9" cy="12" r="3.7"/><circle cx="6.98" cy="6.98" r="3.7"/></g><path d="M7.7 12.4l3 3 5.7-6.2" fill="none" stroke="#000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="role">Étudiant en cybersécurité</div>
+    </div>
+  </div>
+  <div class="actions">
+    <nav class="reseaux" aria-label="Réseaux sociaux">
+      <a rel="me noopener" href="https://www.linkedin.com/in/n-teko-chris-52109b1b1" aria-label="LinkedIn" title="LinkedIn"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg></a>
+      <a rel="me noopener" href="https://x.com/T_temery" aria-label="X" title="X"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
+      <a rel="me noopener" href="https://www.instagram.com/nteko.chris/" aria-label="Instagram" title="Instagram"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"/></svg></a>
+      <a rel="me noopener" href="https://www.tiktok.com/@nteko_chris" aria-label="TikTok" title="TikTok"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></svg></a>
+      <a rel="me noopener" href="https://github.com/chrissec-lab" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+    </nav>
+    <button class="theme" type="button" id="theme">
+    <svg class="soleil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+    <svg class="lune" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+  </button>
+  </div>
+</div></header>
+
+<div class="page">
+  <div class="ouverture">
+    <h1>Un contrôle ne protège que ce qu’il vérifie</h1>
+    <p class="intro">Ce que j’ai appris sur la SSRF, les WebSockets et une vulnérabilité récente en travaillant sur un lab d’entraînement, avec les mesures de protection associées.</p>
+    <p class="date"><time datetime="2026-12-25">25 décembre 2026</time><span>7 min de lecture</span></p>
+  </div>
+
+  <aside class="retenir">
+    <p>À retenir</p>
+    <ul>
+      <li>Contrôler l’adresse réelle, pas le texte de l’URL.</li>
+      <li>Vérifier l’authentification sur chaque point d’accès.</li>
+      <li>Protéger un service interne comme un service public.</li>
+    </ul>
+  </aside>
+
+  <nav class="plan" aria-label="Plan du rapport">
+    <p>Sommaire</p>
+    <a href="#synthese">Synthèse</a>
+    <a href="#ssrf">SSRF</a>
+    <a href="#filtre">Filtre d’adresses</a>
+    <a href="#websocket">CVE-2026-39987</a>
+    <a href="#outils">nc, socat, websocat</a>
+    <a href="#recommandations">Recommandations</a>
+    <a href="#bilan">Bilan personnel</a>
+    <a href="#references">Références</a>
+  </nav>
+
+  <main>
+    <section id="synthese">
+      <h2>Synthèse</h2>
+      <p>J’ai étudié trois sujets dans un lab d’entraînement : la faille SSRF, une authentification oubliée sur un WebSocket (CVE-2026-39987) et l’outil <code>websocat</code>. Ils sont présentés par thème, et non comme le déroulé d’une attaque.</p>
+      <p><mark>Dans les deux failles, un contrôle existait déjà, mais il ne couvrait pas tous les cas.</mark></p>
+    </section>
+
+    <section id="ssrf">
+      <h2>La SSRF : faire agir le serveur à sa place</h2>
+      <p>Certaines applications demandent une URL, puis vont la visiter elles-mêmes : import d’un fichier, aperçu d’un lien, webhook. Une <strong>SSRF</strong> (<em>Server-Side Request Forgery</em>) apparaît lorsque l’utilisateur peut choisir une adresse que l’application n’aurait jamais dû visiter. Cette faiblesse est référencée sous l’identifiant <a href="https://cwe.mitre.org/data/definitions/918.html">CWE-918</a>.</p>
+      <p>Le serveur se trouve à l’intérieur du réseau. Il peut donc atteindre des services invisibles depuis Internet.</p>
+      <figure class="schema"><div class="voie bien"><p>Accès direct</p><ol class="suite"><li><b>Visiteur</b>Sur Internet</li><li class="bien"><b>Pare-feu</b>Bloque la connexion</li><li><b>Service interne</b>Hors d’atteinte</li></ol></div><div class="voie mal"><p>Accès par l’application</p><ol class="suite"><li><b>Visiteur</b>Choisit l’URL</li><li><b>Application</b>Envoie la requête</li><li class="mal"><b>Service interne</b>Répond au serveur</li></ol></div><figcaption>Le service interne ne voit qu’une requête venant du serveur, qu’il considère comme légitime.</figcaption></figure>
+
+      <h3>Ce que désigne 127.0.0.1</h3>
+      <p>C’est le point qui m’a le plus embrouillé. <code>127.0.0.1</code> n’est pas l’adresse d’une machine précise : elle signifie « cette machine-ci ». Le résultat dépend donc de celui qui la visite.</p>
+      <div class="table"><table><thead><tr><th scope="col">Qui visite 127.0.0.1</th><th scope="col">Machine atteinte</th></tr></thead><tbody><tr><td>Mon navigateur</td><td>Mon ordinateur</td></tr><tr><td>L’application, sur son serveur</td><td>Le serveur, avec ses services internes</td></tr></tbody></table></div>
+
+      <h3>Reconnaître une SSRF</h3>
+      <p>Sur une application que l’on est autorisé à tester, la vérification se fait en trois temps.</p>
+      <ol class="etapes"><li><strong>Observer qui envoie la requête</strong><span>On fournit l’adresse d’un serveur que l’on contrôle. L’adresse IP source et l’en-tête <code>User-Agent</code> montrent si c’est l’application qui se déplace.</span></li><li><strong>Observer ce qui revient</strong><span>On sert un fichier au contenu reconnaissable. S’il s’affiche dans la page, la réponse est lisible par l’utilisateur.</span></li><li><strong>Vérifier la limite</strong><span>Visiter une URL externe peut être une fonction normale. La faille est confirmée lorsque l’application accepte une adresse qu’elle devrait refuser.</span></li></ol>
+      <div class="code">
+        <header><span class="fichier">Terminal</span><span class="langue">Shell</span></header>
+<pre><code><span class="l"><span class="c"># Afficher une requête reçue, telle quelle</span></span><span class="l cmd"><span class="k">nc</span> -lv 8000</span><span class="l"></span><span class="l"><span class="c"># Servir un fichier de test, depuis un dossier qui ne contient que lui</span></span><span class="l cmd"><span class="k">mkdir</span> essai &amp;&amp; <span class="k">cd</span> essai</span><span class="l cmd"><span class="k">echo</span> <span class="s">"BONJOUR"</span> &gt; test.csv</span><span class="l cmd"><span class="k">python3</span> -m http.server 8000</span></code></pre>
+      </div>
+    </section>
+
+    <section id="filtre">
+      <h2>Pourquoi un filtre d’adresses peut échouer</h2>
+      <p>Une protection courante consiste à refuser <code>127.0.0.1</code> et <code>localhost</code>. Le problème est qu’une même adresse possède plusieurs écritures : notation décimale ou hexadécimale, forme abrégée, IPv6, ou nom de domaine pointant vers elle. <mark>Un filtre qui compare du texte ne reconnaît que les écritures prévues par son auteur.</mark></p>
+      <div class="code num">
+        <header><span class="fichier">filtre.py</span><span class="etat mal">Vulnérable</span><span class="langue">Python</span></header>
+<pre><code><span class="l"><span class="k">from</span> urllib.parse <span class="k">import</span> urlsplit</span><span class="l"></span><span class="l">INTERDITS = {<span class="s">"127.0.0.1"</span>, <span class="s">"localhost"</span>}</span><span class="l"></span><span class="l"><span class="k">def</span> autorisee(url):</span><span class="l mal">    <span class="k">return</span> urlsplit(url).hostname <span class="k">not in</span> INTERDITS  <span class="c"># compare du texte</span></span></code></pre>
+      </div>
+      <p>La correction consiste à laisser le système traduire le nom en adresse, puis à contrôler cette adresse. Toutes les écritures aboutissent alors au même résultat.</p>
+      <div class="code num">
+        <header><span class="fichier">filtre.py</span><span class="etat bien">Corrigé</span><span class="langue">Python</span></header>
+<pre><code><span class="l"><span class="k">import</span> ipaddress, socket</span><span class="l"><span class="k">from</span> urllib.parse <span class="k">import</span> urlsplit</span><span class="l"></span><span class="l"><span class="k">def</span> verifier(url):</span><span class="l">    cible = urlsplit(url)</span><span class="l">    <span class="k">if</span> cible.scheme <span class="k">not in</span> (<span class="s">"http"</span>, <span class="s">"https"</span>):</span><span class="l">        <span class="k">raise</span> <span class="t">ValueError</span>(<span class="s">"schéma refusé"</span>)</span><span class="l"></span><span class="l">    <span class="c"># Obtenir l'adresse réelle, quelle que soit son écriture</span></span><span class="l bien">    reponses = socket.getaddrinfo(cible.hostname, cible.port <span class="k">or</span> cible.scheme)</span><span class="l bien">    adresses = {ipaddress.ip_address(r[<span class="n">4</span>][<span class="n">0</span>]) <span class="k">for</span> r <span class="k">in</span> reponses}</span><span class="l"></span><span class="l bien">    <span class="k">if not</span> all(a.is_global <span class="k">for</span> a <span class="k">in</span> adresses):</span><span class="l">        <span class="k">raise</span> <span class="t">ValueError</span>(<span class="s">"adresse interne refusée"</span>)</span><span class="l">    <span class="k">return</span> adresses  <span class="c"># à utiliser pour la connexion</span></span></code></pre>
+      </div>
+
+      <h3>Ce que ce code ne règle pas</h3>
+      <p>Entre la vérification et la connexion, un nom de domaine peut changer d’adresse. Si l’application traduit le nom une seconde fois, elle risque de visiter une adresse qui n’a jamais été contrôlée. Ce décalage entre la vérification et l’utilisation porte un nom : <strong>TOCTOU</strong> (<em>time of check, time of use</em>), référencé <a href="https://cwe.mitre.org/data/definitions/367.html">CWE-367</a>. La connexion doit donc utiliser l’adresse déjà vérifiée, et chaque redirection doit être contrôlée à son tour.</p>
+      <p>Lorsque les destinations sont connues à l’avance, une liste d’adresses autorisées reste plus sûre qu’une liste d’adresses interdites. Une règle réseau qui empêche l’application de joindre les services internes complète cette protection.</p>
+    </section>
+
+    <section id="websocket">
+      <h2>CVE-2026-39987 : le contrôle oublié</h2>
+      <p>marimo est un notebook Python : le code s’écrit dans le navigateur, mais il s’exécute sur le serveur. L’outil propose aussi un terminal intégré, qui communique par WebSocket. Avant la version 0.23.0, ce terminal acceptait les connexions <strong>sans vérifier l’authentification</strong>, alors que les autres points d’accès la vérifiaient.</p>
+      <p>Une personne non connectée pouvait donc obtenir un terminal sur le serveur. La page de connexion fonctionnait, mais elle ne protégeait pas cette entrée. L’<a href="https://github.com/marimo-team/marimo/security/advisories/GHSA-2679-6mx9-h9xc">avis de sécurité</a> classe la faiblesse sous l’identifiant <a href="https://cwe.mitre.org/data/definitions/306.html">CWE-306</a>, et la CISA l’a inscrite à son catalogue des vulnérabilités exploitées.</p>
+
+      <h3>HTTP et WebSocket</h3>
+      <div class="table"><table><thead><tr><th scope="col">Critère</th><th scope="col">HTTP</th><th scope="col">WebSocket</th></tr></thead><tbody><tr><td>Échange</td><td>Une demande, une réponse.</td><td>Une connexion qui reste ouverte, dans les deux sens.</td></tr><tr><td>Adresse</td><td><code>http://</code> ou <code>https://</code></td><td><code>ws://</code> ou <code>wss://</code> (chiffré)</td></tr><tr><td>Usage</td><td>Pages, fichiers, API.</td><td>Messagerie, notifications, terminal.</td></tr><tr><td>Authentification</td><td>À vérifier à chaque requête.</td><td>À vérifier à l’ouverture de la connexion.</td></tr></tbody></table></div>
+
+      <h3>Ne plus dépendre de la mémoire du développeur</h3>
+      <p>Si chaque point d’accès doit appeler lui-même la vérification, un seul oubli suffit. L’exemple suivant, écrit avec FastAPI, montre d’abord l’erreur.</p>
+      <div class="code num">
+        <header><span class="fichier">app.py</span><span class="etat mal">Vulnérable</span><span class="langue">Python</span></header>
+<pre><code><span class="l">@app.websocket(<span class="s">"/console"</span>)</span><span class="l"><span class="k">async def</span> console(ws: <span class="t">WebSocket</span>):</span><span class="l mal">    <span class="k">await</span> ws.accept()  <span class="c"># aucune vérification de session</span></span></code></pre>
+      </div>
+      <p>La vérification peut être placée sur le groupe entier. Tout point d’accès ajouté à ce groupe est alors protégé par défaut.</p>
+      <div class="code num">
+        <header><span class="fichier">app.py</span><span class="etat bien">Corrigé</span><span class="langue">Python</span></header>
+<pre><code><span class="l"><span class="k">def</span> exiger_session(ws: <span class="t">WebSocket</span>):</span><span class="l">    <span class="k">if not</span> session_valide(ws.cookies.get(<span class="s">"session"</span>)):</span><span class="l">        <span class="k">raise</span> <span class="t">WebSocketException</span>(code=<span class="n">1008</span>)</span><span class="l"></span><span class="l bien">prive = <span class="t">APIRouter</span>(dependencies=[<span class="t">Depends</span>(exiger_session)])</span><span class="l"></span><span class="l">@prive.websocket(<span class="s">"/console"</span>)</span><span class="l"><span class="k">async def</span> console(ws: <span class="t">WebSocket</span>):</span><span class="l">    <span class="k">await</span> ws.accept()</span><span class="l"></span><span class="l">app.include_router(prive)</span></code></pre>
+      </div>
+
+      <h3>Lire l’avis avant de chercher un PoC</h3>
+      <p>L’avis de sécurité répond à trois questions qui évitent de lancer un programme inutilement : quelles versions sont touchées, quelle partie du logiciel est concernée, et faut-il être connecté. J’ai aussi appris qu’un PoC n’est pas toujours nécessaire : ici, comprendre l’oubli suffisait à comprendre la faille.</p>
+    </section>
+
+    <section id="outils">
+      <h2>nc, socat et websocat</h2>
+      <p>Je ne connaissais pas <code>websocat</code>. Son nom vient de <code>socat</code>, mais ce sont deux outils différents. Tous relient un terminal à une connexion réseau.</p>
+      <div class="table"><table><thead><tr><th scope="col">Outil</th><th scope="col">Rôle</th><th scope="col">Quand l’utiliser</th></tr></thead><tbody><tr><td><code>nc</code></td><td>Ouvrir ou recevoir une connexion TCP ou UDP simple.</td><td>Voir une requête brute, tester un port.</td></tr><tr><td><code>socat</code></td><td>Relier deux flux de types différents : port, fichier, programme, connexion chiffrée.</td><td>Rediriger un port, relier un programme au réseau.</td></tr><tr><td><code>websocat</code></td><td>Ouvrir ou recevoir une connexion WebSocket.</td><td>Parler à une adresse <code>ws://</code> ou <code>wss://</code>, que <code>nc</code> ne sait pas négocier seul.</td></tr></tbody></table></div>
+      <div class="code">
+        <header><span class="fichier">Terminal</span><span class="langue">Shell</span></header>
+<pre><code><span class="l"><span class="c"># Premier terminal : recevoir une connexion WebSocket</span></span><span class="l cmd"><span class="k">websocat</span> -s 8080</span><span class="l out">Listening on ws://127.0.0.1:8080/</span><span class="l"></span><span class="l"><span class="c"># Second terminal : s'y connecter, puis écrire un message</span></span><span class="l cmd"><span class="k">websocat</span> ws://127.0.0.1:8080/</span><span class="l">BONJOUR</span></code></pre>
+      </div>
+      <p>L’outil sert aussi à contrôler sa propre application. Sans session valide, la connexion doit être refusée.</p>
+      <div class="code">
+        <header><span class="fichier">Terminal</span><span class="langue">Shell</span></header>
+<pre><code><span class="l cmd"><span class="k">websocat</span> ws://127.0.0.1:8000/console</span><span class="l out">websocat: WebSocketError: Received unexpected status code (403 Forbidden)</span></code></pre>
+      </div>
+    </section>
+
+    <section id="recommandations">
+      <h2>Constats et recommandations</h2>
+      <div class="table"><table><thead><tr><th scope="col">Constat</th><th scope="col">Conséquence</th><th scope="col">Recommandation</th></tr></thead><tbody><tr><td>URL choisie par l’utilisateur et visitée par le serveur (<a href="https://cwe.mitre.org/data/definitions/918.html">CWE-918</a>)</td><td>Accès à des services internes</td><td>Liste de destinations autorisées et contrôle de l’adresse réelle</td></tr><tr><td>Authentification absente sur un point d’accès (<a href="https://cwe.mitre.org/data/definitions/306.html">CWE-306</a>)</td><td>Exécution de commandes sans compte</td><td>Mise à jour et vérification appliquée par défaut</td></tr><tr><td>Service interne jugé sûr parce qu’il n’est pas exposé</td><td>Aucune barrière une fois le réseau interne atteint</td><td>Authentification et mises à jour, y compris en interne</td></tr></tbody></table></div>
+    </section>
+
+    <section id="bilan" class="bilan">
+      <h2>Ce que je sais, et ce que je ne sais pas encore</h2>
+      <h3>Je peux l’expliquer</h3>
+      <ul>
+        <li>Le principe d’une SSRF, qui était flou pour moi au départ.</li>
+        <li>Pourquoi <code>127.0.0.1</code> ne mène pas au même endroit selon la machine qui la visite.</li>
+        <li>Pourquoi un filtre d’adresses internes peut être contourné.</li>
+        <li>À quoi sert <code>websocat</code>.</li>
+      </ul>
+      <h3>C’est encore flou</h3>
+      <ul>
+        <li>L’élévation de privilèges, c’est-à-dire le passage d’un compte ordinaire à root. J’ai suivi la démarche, mais je ne saurais pas encore la refaire seul.</li>
+      </ul>
+      <h3>Je ne l’ai pas fait seul</h3>
+      <ul>
+        <li>Je n’ai découvert aucune de ces failles. J’ai étudié le travail de ceux qui les ont publiées.</li>
+        <li>J’ai demandé des indices à plusieurs étapes, et plusieurs explications avant de comprendre la SSRF.</li>
+      </ul>
+    </section>
+
+    <section id="references" class="refs">
+      <h2>Références</h2>
+      <ul>
+        <li><a href="https://github.com/marimo-team/marimo/security/advisories/GHSA-2679-6mx9-h9xc">marimo, GHSA-2679-6mx9-h9xc</a><span>Avis de sécurité officiel de la CVE-2026-39987</span></li>
+        <li><a href="https://cwe.mitre.org/data/definitions/918.html">CWE-918</a><span>Falsification de requête côté serveur (SSRF)</span></li>
+        <li><a href="https://cwe.mitre.org/data/definitions/306.html">CWE-306</a><span>Authentification manquante pour une fonction critique</span></li>
+        <li><a href="https://cwe.mitre.org/data/definitions/367.html">CWE-367</a><span>Décalage entre la vérification et l’utilisation (TOCTOU)</span></li>
+        <li><a href="https://portswigger.net/web-security/ssrf">PortSwigger, Server-side request forgery</a><span>Cours et labs gratuits sur la SSRF</span></li>
+        <li><a href="https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP, SSRF Prevention Cheat Sheet</a><span>Mesures de protection contre la SSRF</span></li>
+        <li><a href="https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html">OWASP, WebSocket Security Cheat Sheet</a><span>Bonnes pratiques pour sécuriser un WebSocket</span></li>
+        <li><a href="https://github.com/vi/websocat">websocat</a><span>Code source et documentation de l’outil</span></li>
+      </ul>
+    </section>
+
+    <aside class="signature" aria-label="Auteur">
+      <img src="../la-configuration-fait-le-reste/chrissec.jpg" width="88" height="88" alt="" loading="lazy">
+      <div>
+        <div class="nom">chrisSec <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#FFC300"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="4.9" r="3.7"/><circle cx="17.02" cy="6.98" r="3.7"/><circle cx="19.1" cy="12" r="3.7"/><circle cx="17.02" cy="17.02" r="3.7"/><circle cx="12" cy="19.1" r="3.7"/><circle cx="6.98" cy="17.02" r="3.7"/><circle cx="4.9" cy="12" r="3.7"/><circle cx="6.98" cy="6.98" r="3.7"/></g><path d="M7.7 12.4l3 3 5.7-6.2" fill="none" stroke="#000" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <p>Étudiant en cybersécurité. J’apprends par la pratique et je documente ce que je comprends.</p>
+        <nav class="liens" aria-label="Profils">
+          <a rel="me noopener" href="https://www.linkedin.com/in/n-teko-chris-52109b1b1"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>LinkedIn</a>
+          <a rel="me noopener" href="https://x.com/T_temery"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>X</a>
+          <a rel="me noopener" href="https://www.instagram.com/nteko.chris/"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"/></svg>Instagram</a>
+          <a rel="me noopener" href="https://www.tiktok.com/@nteko_chris"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></svg>TikTok</a>
+          <a rel="me noopener" href="https://github.com/chrissec-lab"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>GitHub</a>
+        </nav>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(function(){
+  var racine=document.documentElement, bouton=document.getElementById('theme');
+  function libelle(){bouton.setAttribute('aria-label',racine.dataset.theme==='light'?'Passer en fond noir':'Passer en fond blanc')}
+  libelle();
+  bouton.addEventListener('click',function(){
+    racine.dataset.theme=racine.dataset.theme==='light'?'dark':'light';
+    try{localStorage.setItem('theme',racine.dataset.theme)}catch(e){}
+    libelle();
+  });
+
+  var icone='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V6a2 2 0 0 1 2-2h9v1"/></svg>';
+  document.querySelectorAll('.code').forEach(function(bloc){
+    var b=document.createElement('button'), mot=document.createElement('span');
+    b.type='button';b.className='copier';b.innerHTML=icone;b.appendChild(mot);mot.textContent='Copier';mot.setAttribute('aria-live','polite');
+    b.addEventListener('click',function(){
+      var texte=Array.from(bloc.querySelectorAll('.l:not(.out)')).map(function(l){return l.textContent}).join('\n');
+      navigator.clipboard.writeText(texte).then(function(){mot.textContent='Copié'},function(){mot.textContent='Échec'})
+        .then(function(){setTimeout(function(){mot.textContent='Copier'},1600)});
+    });
+    bloc.querySelector('header').appendChild(b);
+  });
+
+  var liens=Array.from(document.querySelectorAll('.plan a')), sections=liens.map(function(a){return document.querySelector(a.getAttribute('href'))});
+  function situer(){
+    var i=0;sections.forEach(function(s,n){if(s.getBoundingClientRect().top<innerHeight*.35)i=n});
+    if(innerHeight+scrollY>=document.body.scrollHeight-4)i=sections.length-1;
+    liens.forEach(function(a,n){if(n===i)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')});
+  }
+  addEventListener('scroll',situer,{passive:true});situer();
+})();
+</script>
+</body>
+</html>
